@@ -94,6 +94,15 @@ in
       after = [ "gnome-session-initialized.target" ];
     };
 
+    # Create ~/.config/user-dirs.dirs (XDG_PICTURES_DIR and friends) at
+    # login. GNOME gets this from gnome-session's autostart, which this
+    # session doesn't run; without it a fresh home has no special dirs and
+    # Snapshot fails every capture with "Could not find XDG_PICTURES_DIR"
+    # (seen on the Nothing Phone (1) after a reflash). The package's user
+    # unit is WantedBy=graphical-session-pre.target, which phosh reaches.
+    systemd.packages = [ pkgs.xdg-user-dirs ];
+    systemd.user.services.xdg-user-dirs.wantedBy = [ "graphical-session-pre.target" ];
+
     # Enable Graphics
     hardware.graphics.enable = true;
 
