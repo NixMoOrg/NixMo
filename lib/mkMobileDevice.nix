@@ -16,21 +16,42 @@
 , system ? "aarch64-linux"
   # Build platform for the canonical nixosConfigurations output.
   #
-  # This defaults to `system`, i.e. a native aarch64 build.  It used to default
-  # to `builtins.currentSystem or system`, which made the flake evaluate to a
-  # different configuration depending on whether it was evaluated purely -- in
-  # pure eval `currentSystem` is absent and it silently fell back to `system`
-  # anyway, so this is the same result without the impurity.
+  # By default this follows the image the device is running: every system
+  # built here records its build platform in /etc/nixos/nixmo-build-system
+  # (see buildSystemFile below), next to the baked-in flake. When
+  # `nixos-rebuild` evaluates that flake on the device, it picks the file up
+  # and arrives at the same kernel derivation the image was built with, so
+  # an image cross-compiled on x86_64 doesn't make the device compile a
+  # native kernel, and a natively built one keeps building natively.
   #
-  # Note that nixosConfigurations is therefore *not* cross-compiled: building it
-  # on an x86_64 host emulates the entire build.  The cross-compiled outputs are
-  # packages.x86_64-linux.*; pass buildSystem = "x86_64-linux" here if you want
-  # a cross-compiled nixosConfigurations entry too.
-, buildSystem ? system
+  # Where the file doesn't exist (a checkout of the device flake, not the
+  # copy in /etc/nixos), it falls back to `system`, a native build. It
+  # deliberately doesn't use `builtins.currentSystem`, which pure evaluation
+  # doesn't have. Passing buildSystem explicitly overrides both.
+  #
+  # A change that needs a new kernel still has to be built on the recorded
+  # build platform: with "x86_64-linux", on an x86_64 machine.
+, buildSystem ? null
 }:
 
 let
   lib = nixpkgs.lib;
+
+  # Name of the file, in /etc/nixos and so in the device flake there, that
+  # records the build platform of the running system.
+  buildSystemFile = "nixmo-build-system";
+
+  canonicalBuildSystem =
+    let
+      recorded = self + "/${buildSystemFile}";
+      fromFile = lib.trim (builtins.readFile recorded);
+    in
+    if buildSystem != null then buildSystem
+    else if builtins.pathExists recorded then
+      (if builtins.elem fromFile [ "x86_64-linux" "aarch64-linux" ] then fromFile
+       else throw "${toString recorded}: unsupported build platform '${fromFile}'")
+    else system;
+
   forAllBuildSystems = fn: lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (buildSystem: fn buildSystem);
 
   resolveDevice = buildSystem:
@@ -41,7 +62,7 @@ let
     if builtins.isFunction raw then raw { pkgs = p; inherit lib nixmo; } else raw;
 
   # NixOS modules that depend on a resolved device attrset.
-  deviceModules = cfg: pkgs: kernelPackagesCross:
+  deviceModules = buildSystem: cfg: pkgs: kernelPackagesCross:
     let
       alsaUcm =
         if cfg ? alsa && cfg.alsa ? src then
@@ -88,13 +109,26 @@ let
         # such chain.
         nix.settings.experimental-features = [ "nix-command" "flakes" ];
 
+        # A copied (non-symlink) environment.etc entry must be a file:
+        # a directory given a mode comes out as an empty file, which left
+        # firmware/, kernel-patches/ etc. empty and the flake unbuildable.
+        # So every file is listed individually, subdirectories included.
         environment.etc =
           let
             configName = baseNameOf (toString configuration);
+            root = self.outPath;
+            files = lib.filter
+              (rel: rel != configName && rel != buildSystemFile)
+              (map (f: builtins.unsafeDiscardStringContext (lib.removePrefix "${root}/" (toString f)))
+                (lib.filesystem.listFilesRecursive root));
           in
-          lib.mapAttrs'
-            (name: _: lib.nameValuePair "nixos/${name}" { source = self + "/${name}"; mode = "0444"; })
-            (lib.filterAttrs (name: _: name != configName) (builtins.readDir self));
+          lib.listToAttrs (map
+            (rel: lib.nameValuePair "nixos/${rel}" { source = "${root}/${rel}"; mode = "0444"; })
+            files)
+          // {
+            # How this system was built; see buildSystem above.
+            "nixos/${buildSystemFile}" = { text = "${buildSystem}\n"; mode = "0444"; };
+          };
 
         system.activationScripts.nixmoSeedConfiguration =
           let
@@ -189,7 +223,7 @@ let
     nixpkgs.lib.nixosSystem {
       system = buildSystem;
       specialArgs = { inherit nixmo; };
-      modules = deviceModules cfg pkgs kernelPackagesCross;
+      modules = deviceModules buildSystem cfg pkgs kernelPackagesCross;
     };
 
 in
@@ -219,9 +253,24 @@ in
         extraPatches = cfg.uboot.extraPatches or [ ];
       };
 
+      # With system.replaceDependencies (Spacewar's pinned libcamera, for
+      # one) the image holds only the rewritten packages. A rebuild on the
+      # phone redoes the rewrite, which needs the originals first; nixpkgs'
+      # come from the binary cache, but anything overlaid by NixMo or the
+      # device (phosh, phoc, ...) is in no cache and would be compiled on
+      # the phone. So the un-rewritten system's closure ships in the store
+      # too (registered, not rooted: a garbage collection drops it again).
+      baseToplevel =
+        (nixosSystem.extendModules {
+          modules = [{ system.replaceDependencies.replacements = lib.mkForce [ ]; }];
+        }).config.system.build.toplevel;
+
       diskImage = nixmo.lib.mkDiskImage {
         inherit pkgs lib;
         config = nixosSystem.config;
+        extraRootPaths = lib.optional
+          (nixosSystem.config.system.replaceDependencies.replacements != [ ])
+          baseToplevel;
       };
 
       system-image = nixmo.lib.mkSparseImage { inherit pkgs lib; } {
@@ -243,6 +292,7 @@ in
   );
 
   nixosConfigurations = let
+    buildSystem = canonicalBuildSystem;
     cfg = resolveDevice buildSystem;
     hasKernel = cfg ? kernel && cfg.kernel != null;
     pkgs = nixmo.lib.mkPkgsForTarget buildSystem system;

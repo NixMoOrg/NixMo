@@ -19,7 +19,11 @@
 #
 # File ownership is carried from activation to mkfs.ext4 through a fakeroot
 # state file, so the image is owned by root even though the build is not.
-{ pkgs, lib, config }:
+#
+# extraRootPaths are copied into the store and registered alongside the
+# system closure without being part of it (see mkMobileDevice.nix: the
+# un-rewritten system when replaceDependencies is in use).
+{ pkgs, lib, config, extraRootPaths ? [ ] }:
 
 let
   nativePkgs = pkgs.buildPackages;
@@ -64,7 +68,7 @@ nativePkgs.runCommand "nixos-disk-image" {
     nativePkgs.sqlite
   ];
   inherit toplevel kernelParams rootDevice;
-  closureInfo = nativePkgs.closureInfo { rootPaths = [ toplevel ]; };
+  closureInfo = nativePkgs.closureInfo { rootPaths = [ toplevel ] ++ extraRootPaths; };
 } ''
   mkdir -p root
 
