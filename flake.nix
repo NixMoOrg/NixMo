@@ -3,6 +3,10 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # The default boot method: a kexec boot loader in the Android `boot`
+    # partition (see lib/mkMobileDevice.nix).
+    nixmo-loader.url = "github:NixMoOrg/NixMo-Loader";
+    nixmo-loader.inputs.nixpkgs.follows = "nixpkgs";
   };
 
   outputs = { self, nixpkgs, ... }:

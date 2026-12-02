@@ -274,17 +274,21 @@ nixmo.lib.mkMobileDevice { inherit nixpkgs nixmo; } {
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `device` | function/path/attrset | Yes | Device parameters. Functions are called with `{ pkgs, lib, nixmo }`. Must return an attrset containing at least `.uboot`, `.bootimg`, `.nixosModule`, and optionally `.name`, `.kernel`, `.firmware`, `.alsa`, and `.stage1`. `.kernel` is wired into `boot.kernelPackages`; `.firmware.kernel` is added to `hardware.firmware`; `.alsa.src` is packaged as the system ALSA UCM2 tree; `.stage1.kernel.modules` are made available in the initrd, and `.stage1.kernel.forceLoadModules` are both made available and force-loaded in stage-1. |
+| `device` | function/path/attrset | Yes | Device parameters. Functions are called with `{ pkgs, lib, nixmo }`. Must return an attrset containing at least `.bootimg` and `.nixosModule`, and optionally `.name`, `.deviceTree`, `.bootMethod`, `.loader`, `.uboot`, `.kernel`, `.firmware`, `.alsa`, and `.stage1`. `.bootMethod` is `"nixmo-loader"` (the default; needs `.loader.kernelFragments` and `.kernel`) or `"u-boot"` (needs `.uboot`). `.deviceTree` (without `.dtb`; defaults to `.uboot.deviceTree`) becomes `hardware.deviceTree.name`. `.kernel` is wired into `boot.kernelPackages`; `.firmware.kernel` is added to `hardware.firmware`; `.alsa.src` is packaged as the system ALSA UCM2 tree; `.stage1.kernel.modules` are made available in the initrd, and `.stage1.kernel.forceLoadModules` are both made available and force-loaded in stage-1. |
 | `configuration` | path/function | Yes | Standard NixOS module (path or function) with user-specific settings |
 | `system` | string | No | Target system (default: `"aarch64-linux"`) |
 
 **Outputs:**
 
 - `nixosConfigurations.${device.name}` — Fully-evaluated NixOS system. The kernel can be accessed here as `config.boot.kernelPackages.kernel`.
+- `packages.<buildSystem>.boot-image` — `boot.img` for the `boot` partition: the NixMo loader's, or U-Boot's with `bootMethod = "u-boot"`
+- `packages.<buildSystem>.loader-bootimg` — The NixMo loader's boot image, kernel, initramfs and DTB (loader devices)
 - `packages.<buildSystem>.uboot-bootimg` — U-Boot Android bootimg (all build systems)
-- `packages.<buildSystem>.system-image` — Sparse ext4 rootfs image (all build systems; requires aarch64 builder on x86_64 hosts)
-- `packages.<buildSystem>.bundle` — Combined output containing both `u-boot.img` and `system.img` (all build systems)
-- `packages.<buildSystem>.default` — `system-image` on native build, `uboot-bootimg` on cross-build
+- `packages.<buildSystem>.system-image` — Sparse ext4 rootfs image (all build systems; requires aarch64 builder on x86_64 hosts). With the loader it already holds the first systemd-boot entry (written at build time by `nixmo-loader install --root`); with U-Boot an `extlinux.conf`.
+- `packages.<buildSystem>.bundle` — `boot.img` and `userdata.img` together (all build systems)
+- `packages.<buildSystem>.default` — `system-image` on native build, `boot-image` on cross-build
+
+**Boot method:** with the NixMo loader (the default), the system enables `boot.loader.nixmo-kexec` from NixMo-Loader's NixOS module: every `nixos-rebuild switch`/`boot` writes systemd-boot-format entries (`/boot/loader/entries`, `/boot/EFI/nixos`) that the loader lists and kexecs into, and extlinux is turned off. The loader kernel is built by NixMo-Loader's `lib.mkLoaderKernel` from the device's `kernel` source and patches, configured from allnoconfig + NixMo-Loader's base fragment + `loader.kernelFragments`.
 
 **Cross-build note:** `system-image` uses `mkfs.ext4 -d` to build a raw ext4 image directly in the Nix sandbox (no VM, no user namespaces, no GPT). The image derivation is still a target-architecture (aarch64) derivation, so the build host needs either an aarch64 remote builder or `binfmt_misc` to execute it. The resulting raw image is then converted to Android sparse format with `img2simg`.
 
@@ -411,7 +415,7 @@ nixmo.lib.mkAlsaUcmConf { inherit pkgs; } {
 
 To port a new device:
 
-1. Identify your device's SoC and find the appropriate U-Boot defconfig
+1. Write a loader kernel fragment for your SoC (`loader.kernelFragments`): what the NixMo loader needs to drive (clocks and power domains, storage, PMIC keys, the bootloader framebuffer's clocks, USB). Or use U-Boot (`bootMethod = "u-boot"`) with the appropriate U-Boot defconfig
 2. Gather boot image parameters (offsets, pagesize) from similar devices or stock boot.img
 3. Find or build a device-specific kernel source, config, and fragments
 4. Add device-specific firmware under `firmware/` using `nixmo.lib.mkMobileFirmware`
@@ -419,9 +423,9 @@ To port a new device:
 6. Create a device flake using the example in `examples/nothing-spacewar/`
 7. Build and test:
    - Both images: `nix build .#bundle`
-   - Bootloader only: `nix build .#uboot-bootimg`
+   - Boot image only: `nix build .#boot-image`
    - System image only: `nix build .#system-image`
-8. Flash with: `fastboot flash boot result/u-boot.img` and `fastboot flash system result/system.img`
+8. Flash with: `fastboot flash boot result/boot.img` and `fastboot flash userdata result/userdata.img`
 
 ## Cross-Compilation
 

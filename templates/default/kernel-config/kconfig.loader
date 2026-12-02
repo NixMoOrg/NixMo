@@ -1,0 +1,27 @@
+# NixMo loader kernel fragment for this device.
+#
+# Applied to allnoconfig together with NixMo-Loader's base fragment
+# (initramfs, kexec, ext4, fbdev without fbcon, evdev, the USB ACM gadget,
+# pstore). Add what the loader has to drive on this SoC; nothing else, so
+# the generation it kexecs into finds the hardware as the bootloader left
+# it. The build fails if any =y here doesn't survive Kconfig's dependency
+# resolution, so missing dependencies show up at build time.
+#
+# Usually needed (Qualcomm names as an example; see NixMo-Spacewar's
+# kernel-config/kconfig.loader for a complete SM7325 one):
+#
+# - the SoC, its pinctrl, interrupt controller (PDC), SCM, SMEM, IOMMU
+# - clocks, power domains, regulators, interconnect; on Qualcomm, RPMh and
+#   the PSCI cpuidle power domain (CPU_IDLE, ARM_PSCI_CPUIDLE_DOMAIN), which
+#   the RPMh controller sits in
+# - the display clock controller, if the bootloader's simple-framebuffer
+#   node lists its clocks (it waits for them)
+# - storage (UFS or eMMC) and its PHY
+# - the PMIC: power key, volume keys, reboot modes ("bootloader")
+# - the USB controller in a mode that has gadget support, and its PHY
+#
+# Optional, for the charging screen's battery and USB-PD: the DSP that
+# reports the battery (remoteproc, GLINK, QRTR, PD mapper, pmic_glink with
+# battmgr, UCSI and alt-mode and the alt-mode's Type-C mux).
+
+CONFIG_ARCH_QCOM=y

@@ -23,7 +23,12 @@
 # extraRootPaths are copied into the store and registered alongside the
 # system closure without being part of it (see mkMobileDevice.nix: the
 # un-rewritten system when replaceDependencies is in use).
-{ pkgs, lib, config, extraRootPaths ? [ ] }:
+#
+# loaderInstall, when given, is a command (the build host's
+# `nixmo-loader install` and its arguments) that writes the NixMo loader's
+# systemd-boot entries into the staged root; it replaces the hand-written
+# extlinux.conf U-Boot uses.
+{ pkgs, lib, config, extraRootPaths ? [ ], loaderInstall ? null }:
 
 let
   nativePkgs = pkgs.buildPackages;
@@ -185,6 +190,12 @@ nativePkgs.runCommand "nixos-disk-image" {
   mkdir -p root/lib
   ln -s /run/current-system/firmware root/lib/firmware
 
+  ${if loaderInstall != null then ''
+  # 7. Boot entries for the NixMo loader: the same files nixos-rebuild
+  # writes on the device (EFI/nixos copies, loader/entries, loader.conf),
+  # here against the staged root, generation 1 as the default.
+  ${loaderInstall} --root root "${toplevel}"
+  '' else ''
   # 7. Populate /boot/extlinux configuration manually
   # (extlinux-conf-builder.sh requires /nix/var/nix/profiles which is
   #  blocked in the sandbox. We replicate its single-generation output,
@@ -210,6 +221,7 @@ ${lib.optionalString hasDtbs (
       "  FDTDIR ../nixos/dtbs\n"
   )}  APPEND init=${toplevel}/init root=${rootDevice} ${kernelParams}
 EOF
+  ''}
 
   # 8. Remove activation helper state and ephemeral mounts that should not be
   # baked into the image, then recreate the empty mountpoints.

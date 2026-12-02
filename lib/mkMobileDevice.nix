@@ -54,6 +54,22 @@ let
 
   forAllBuildSystems = fn: lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (buildSystem: fn buildSystem);
 
+  # The NixMo loader (github:NixMoOrg/NixMo-Loader), NixMo's default boot
+  # method: a small kernel + initramfs in the Android `boot` partition that
+  # shows the generations (systemd-boot entries) and kexecs into one. A
+  # device opts out with `bootMethod = "u-boot";`.
+  loaderFlake = nixmo.inputs.nixmo-loader;
+  bootMethodOf = cfg: cfg.bootMethod or "nixmo-loader";
+  usesLoader = cfg:
+    let m = bootMethodOf cfg; in
+    if m == "nixmo-loader" then true
+    else if m == "u-boot" then false
+    else throw "device.nix: bootMethod must be \"nixmo-loader\" or \"u-boot\", not \"${m}\"";
+
+  # The device tree to boot, relative to the kernel's dtbs and without
+  # `.dtb` (e.g. "qcom/sm7325-nothing-spacewar"); U-Boot's is the default.
+  deviceTreeOf = cfg: cfg.deviceTree or (cfg.uboot.deviceTree or null);
+
   resolveDevice = buildSystem:
     let
       p = nixmo.lib.mkPkgsForTarget buildSystem system;
@@ -149,6 +165,24 @@ let
         boot.kernelPackages = kernelPackagesCross;
       }
     )
+    ++ lib.optional (deviceTreeOf cfg != null) (
+      { lib, ... }: {
+        # Named exactly (not FDTDIR), so boot entries carry one DTB.
+        hardware.deviceTree.name = lib.mkDefault "${deviceTreeOf cfg}.dtb";
+      }
+    )
+    ++ lib.optionals (usesLoader cfg) [
+      loaderFlake.nixosModules.default
+      ({ lib, ... }: {
+        # systemd-boot-format entries on every switch, for the loader.
+        boot.loader.nixmo-kexec.enable = lib.mkDefault true;
+        # The static aarch64 build: the plain package would compile Rust
+        # (under emulation, for images built on x86_64).
+        boot.loader.nixmo-kexec.package = lib.mkDefault loaderFlake.packages.${buildSystem}.nixmo-loader-static;
+        # Nothing reads extlinux.conf without U-Boot.
+        boot.loader.generic-extlinux-compatible.enable = lib.mkOverride 900 false;
+      })
+    ]
     ++ lib.optional (cfg ? firmware && cfg.firmware ? kernel && cfg.firmware.kernel != null) (
       { ... }: {
         # Put device-specific firmware ahead of linux-firmware so the
@@ -253,6 +287,40 @@ in
         extraPatches = cfg.uboot.extraPatches or [ ];
       };
 
+      # The loader's boot.img: this device's kernel source and patches (so
+      # the device tree matches), configured with only what the loader
+      # drives: NixMo-Loader's base fragment plus the device's
+      # `loader.kernelFragments` (SoC clocks, storage, keys, USB, ...).
+      loader-bootimg =
+        let
+          loaderCfg = cfg.loader or { };
+          fragments = loaderCfg.kernelFragments or
+            (throw ''
+              ${cfg.name or "device"}: the NixMo loader (the default boot method) needs
+              a loader kernel config fragment: set loader.kernelFragments in
+              device.nix, or bootMethod = "u-boot" to keep U-Boot.'');
+          dt = deviceTreeOf cfg;
+          kernel = loaderFlake.lib.mkLoaderKernel { inherit pkgs; } {
+            inherit (cfg.kernel) src version;
+            patches = cfg.kernel.patches or [ ];
+            inherit fragments;
+          };
+        in
+        loaderFlake.lib.mkLoaderBootimg { inherit pkgs; } ((cfg.bootimg or { }) // {
+          inherit kernel;
+          deviceTree = if dt != null then "${dt}.dtb"
+            else throw "${cfg.name or "device"}: set deviceTree in device.nix for the NixMo loader";
+          cmdline = loaderCfg.cmdline or "";
+        });
+
+      # What goes in the `boot` partition, as boot.img.
+      boot-image =
+        let img = if usesLoader cfg then "${loader-bootimg}/loader-boot.img" else "${uboot-bootimg}/u-boot.img";
+        in pkgs.buildPackages.runCommand "boot-image" { } ''
+          mkdir -p $out
+          ln -s ${img} $out/boot.img
+        '';
+
       # With system.replaceDependencies (Spacewar's pinned libcamera, for
       # one) the image holds only the rewritten packages. A rebuild on the
       # phone redoes the rewrite, which needs the originals first; nixpkgs'
@@ -271,6 +339,11 @@ in
         extraRootPaths = lib.optional
           (nixosSystem.config.system.replaceDependencies.replacements != [ ])
           baseToplevel;
+        # The first boot entry, written by the build host's nixmo-loader with
+        # the arguments the device itself uses on every switch.
+        loaderInstall = if usesLoader cfg then
+          "${loaderFlake.packages.${buildSystem}.default}/bin/nixmo-loader install ${nixosSystem.config.boot.loader.nixmo-kexec.installArgs}"
+        else null;
       };
 
       system-image = nixmo.lib.mkSparseImage { inherit pkgs lib; } {
@@ -280,14 +353,17 @@ in
 
     in
     {
-      inherit uboot-bootimg system-image;
+      inherit uboot-bootimg system-image boot-image;
+      ${if usesLoader cfg then "loader-bootimg" else null} = loader-bootimg;
 
+      # Flash with `fastboot flash boot boot.img` and
+      # `fastboot flash userdata userdata.img`.
       bundle = pkgs.symlinkJoin {
         name = "mobile-bundle";
-        paths = [ uboot-bootimg system-image ];
+        paths = [ boot-image system-image ];
       };
 
-      default = if buildSystem == system then system-image else uboot-bootimg;
+      default = if buildSystem == system then system-image else boot-image;
     }
   );
 

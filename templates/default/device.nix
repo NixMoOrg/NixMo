@@ -9,7 +9,23 @@
   manufacturer = "MyManufacturer";
   model = "My Model";
 
-  # U-Boot build parameters (passed to mkUbootBootimg)
+  # Device tree to boot (relative to the kernel's dtbs, without .dtb).
+  deviceTree = "qcom/smxxxx-my-device";
+
+  # Boot method. The default, the NixMo loader (github:NixMoOrg/NixMo-Loader),
+  # goes in the Android `boot` partition: a small kernel + initramfs showing
+  # the generations, which kexecs into the chosen one. Its kernel is the
+  # `kernel` below, configured with only what the loader drives: list the
+  # SoC's clocks, power domains, storage, PMIC keys, framebuffer clocks and
+  # USB controller in a fragment (see NixMo-Spacewar's
+  # kernel-config/kconfig.loader for an SM7325 example).
+  loader = {
+    kernelFragments = [ ./kernel-config/kconfig.loader ];
+    # cmdline = "";  # extra loader kernel command line
+  };
+  # bootMethod = "u-boot";  # to boot through U-Boot and extlinux instead
+
+  # U-Boot build parameters (passed to mkUbootBootimg), for bootMethod = "u-boot"
   uboot = {
     config = [ "qcom_defconfig" "qcom-phone.config" ];
     deviceTree = "qcom/smxxxx-my-device";
