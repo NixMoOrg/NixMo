@@ -13,6 +13,7 @@
     ./phosh.nix
     ./hexagonrpc.nix
     ./qualcomm-modem.nix
+    ./modem-time.nix
     ./android-ab-boot.nix
   ];
 }

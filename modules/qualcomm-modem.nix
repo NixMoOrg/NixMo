@@ -68,6 +68,10 @@ in
   config = lib.mkIf cfg.enable {
     networking.modemmanager.enable = lib.mkDefault true;
 
+    # ModemManager drops the modem without a SIM; modem-time.nix then still
+    # reads the camped network's country over QMI.
+    nixmo.modemTime.qmiDevice = lib.mkDefault "qrtr://0";
+
     environment.systemPackages = [ uncompressedFirmwareShare ];
 
     # qrtr, pd-mapper, rmtfs and tqftpserv all build and install their own
