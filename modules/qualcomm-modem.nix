@@ -68,6 +68,18 @@ in
   config = lib.mkIf cfg.enable {
     networking.modemmanager.enable = lib.mkDefault true;
 
+    # By default ModemManager removes every modem when the system suspends
+    # and probes again on resume. The SoC modem over QRTR is not found
+    # again ("qcom-soc: not supported by any plugin"), so after the first
+    # suspend there were no calls or texts until ModemManager restarted.
+    # Quick mode keeps the modem: on suspend it only switches it to terse
+    # mode (only call and SMS indications wake the phone), on resume it
+    # re-syncs its state. The modem keeps running across suspend anyway.
+    systemd.services.ModemManager.serviceConfig.ExecStart = [
+      ""
+      "${config.networking.modemmanager.package}/sbin/ModemManager --test-quick-suspend-resume"
+    ];
+
     # ModemManager drops the modem without a SIM; modem-time.nix then still
     # reads the camped network's country over QMI.
     nixmo.modemTime.qmiDevice = lib.mkDefault "qrtr://0";
