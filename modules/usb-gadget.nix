@@ -16,8 +16,11 @@
 # upstream precedent to validate it against, so it was removed in favor of
 # matching the simpler, proven mobile-nixos model. The tradeoff: if the
 # controller does switch to host and back, the configfs gadget may need a
-# manual `systemctl restart usb-gadget.service` (or a reboot) to reattach,
-# since nothing here reacts to that automatically.
+# manual `systemctl restart usb-gadget.service` (or a reboot) to reattach.
+# The one exception is `reattachOnReplug`: when a cable is plugged in and
+# the gadget stays unattached (a controller that missed the cable coming
+# back), it rebinds the controller's driver once, checked from udev rather
+# than by polling.
 #
 # Usage in a device.nix:
 #
@@ -260,6 +263,39 @@ let
       echo "Attached USB gadget ${cfg.gadgetName} to UDC $UDC with functions: ${lib.concatMapStringsSep ", " (f: "${f.type}.${f.instance}") cfg.functions}"
     ''
   );
+
+  # Run (from udev) when a USB power supply comes online. Some controllers
+  # don't notice the cable coming back after an unplug: on a Nothing Phone
+  # (1) (dwc3-qcom, role pinned to device), the UDC stayed "not attached"
+  # with VBUS present and logged nothing, until the controller's driver was
+  # rebound; toggling the role or re-attaching the gadget was not enough.
+  # Does nothing if the gadget attached by itself.
+  reattachScript = pkgs.writeShellScript "usb-gadget-reattach" ''
+    G="/sys/kernel/config/usb_gadget/${cfg.gadgetName}"
+    UDC=$(cat "$G/UDC" 2>/dev/null)
+    [ -n "$UDC" ] || UDC=$(ls /sys/class/udc | head -n 1)
+    [ -n "$UDC" ] || exit 0
+    sleep 5
+    [ "$(cat "/sys/class/udc/$UDC/state" 2>/dev/null)" = "not attached" ] || exit 0
+    for online in /sys/class/power_supply/*/online; do
+      [ "$(cat "$(dirname "$online")/type")" = USB ] && [ "$(cat "$online")" = 1 ] && cable=1
+    done
+    [ -n "''${cable:-}" ] || exit 0
+
+    # The UDC's device and its driver: /sys/devices/.../<dev>/udc/<UDC>
+    dev=$(dirname "$(dirname "$(readlink -f "/sys/class/udc/$UDC")")")
+    driver=$(readlink -f "$dev/driver")
+    echo "Cable present but $UDC not attached; rebinding $(basename "$dev") to $(basename "$driver")"
+    echo "" > "$G/UDC" 2>/dev/null
+    echo "$(basename "$dev")" > "$driver/unbind"
+    sleep 1
+    echo "$(basename "$dev")" > "$driver/bind"
+    for i in $(seq 50); do [ -e "/sys/class/udc/$UDC" ] && break; sleep 0.1; done
+    ${lib.optionalString (cfg.role == "peripheral") ''
+      for role in /sys/class/usb_role/*/role; do echo device > "$role"; done
+    ''}
+    echo "$UDC" > "$G/UDC"
+  '';
 in
 {
   options.nixmo.usbGadget = {
@@ -388,6 +424,17 @@ in
       '';
     };
 
+    reattachOnReplug = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        When a USB cable is plugged in and the gadget doesn't attach within
+        five seconds, rebind the USB controller's driver and attach the
+        gadget again. For controllers that miss the cable coming back after
+        an unplug.
+      '';
+    };
+
     consoleUser = lib.mkOption {
       type = lib.types.str;
       default = "root";
@@ -482,6 +529,23 @@ in
         ExecStart = "${gadgetScript}";
       };
     };
+
+    systemd.services.usb-gadget-reattach = lib.mkIf cfg.reattachOnReplug {
+      description = "Re-attach the USB gadget after a cable is plugged in";
+      after = [ "usb-gadget.service" ];
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${reattachScript}";
+      };
+    };
+    # A cable plugged in while suspended: its udev event can come and go
+    # before the system is awake again, so check after every resume too.
+    powerManagement.resumeCommands = lib.mkIf cfg.reattachOnReplug ''
+      ${config.systemd.package}/bin/systemctl --no-block start usb-gadget-reattach.service
+    '';
+    services.udev.extraRules = lib.mkIf cfg.reattachOnReplug ''
+      SUBSYSTEM=="power_supply", ATTR{type}=="USB", ATTR{online}=="1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="usb-gadget-reattach.service"
+    '';
 
     # Provide a login console on the gadget serial port.
     # Binds to the ttyGS0 device so the getty only starts once the ACM function
