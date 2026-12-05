@@ -277,15 +277,20 @@ let
     [ -n "$UDC" ] || exit 0
     sleep 5
     [ "$(cat "/sys/class/udc/$UDC/state" 2>/dev/null)" = "not attached" ] || exit 0
-    for online in /sys/class/power_supply/*/online; do
-      [ "$(cat "$(dirname "$online")/type")" = USB ] && [ "$(cat "$online")" = 1 ] && cable=1
+    # Only with a computer (SDP/CDP) on the other end: on a charger
+    # "not attached" is correct, and rebinding there needlessly took the
+    # role switch away from UCSI ("failed to set usb role"), so the next
+    # plug into a computer didn't attach either.
+    for psy in /sys/class/power_supply/*; do
+      [ "$(cat "$psy/type")" = USB ] && [ "$(cat "$psy/online" 2>/dev/null)" = 1 ] &&
+        grep -Eq '\[(SDP|CDP)\]' "$psy/usb_type" 2>/dev/null && host=1
     done
-    [ -n "''${cable:-}" ] || exit 0
+    [ -n "''${host:-}" ] || exit 0
 
     # The UDC's device and its driver: /sys/devices/.../<dev>/udc/<UDC>
     dev=$(dirname "$(dirname "$(readlink -f "/sys/class/udc/$UDC")")")
     driver=$(readlink -f "$dev/driver")
-    echo "Cable present but $UDC not attached; rebinding $(basename "$dev") to $(basename "$driver")"
+    echo "Connected to a computer but $UDC not attached; rebinding $(basename "$dev") to $(basename "$driver")"
     echo "" > "$G/UDC" 2>/dev/null
     echo "$(basename "$dev")" > "$driver/unbind"
     sleep 1
@@ -428,9 +433,9 @@ in
       type = lib.types.bool;
       default = true;
       description = ''
-        When a USB cable is plugged in and the gadget doesn't attach within
-        five seconds, rebind the USB controller's driver and attach the
-        gadget again. For controllers that miss the cable coming back after
+        When a computer (an SDP or CDP port) is plugged in and the gadget
+        doesn't attach within five seconds, rebind the USB controller's
+        driver and attach the gadget again. For controllers that miss the cable coming back after
         an unplug.
       '';
     };
