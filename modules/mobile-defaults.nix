@@ -193,5 +193,23 @@ in
     # emulation in the image builder, so the flashed image already has its
     # users.
     services.userborn.enable = lib.mkDefault false;
+
+    # Deploying from another machine (`nixos-rebuild --target-host`, or
+    # `nix copy --to ssh-ng://`) copies unsigned store paths built there,
+    # which Nix accepts only from trusted users. Users in wheel can already
+    # become root with sudo, so trusting them adds no privilege, and saves
+    # deploys from going through a root login or a signing key.
+    nix.settings.trusted-users = [ "@wheel" ];
+
+    # Find the phone on the local network by name (<hostName>.local), for
+    # SSH and deploys: phones move between networks and DHCP leases.
+    services.avahi = {
+      enable = lib.mkDefault true;
+      nssmdns4 = lib.mkDefault true;
+      publish = {
+        enable = lib.mkDefault true;
+        addresses = lib.mkDefault true;
+      };
+    };
   };
 }
