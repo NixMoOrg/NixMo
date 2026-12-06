@@ -201,6 +201,17 @@ in
     # deploys from going through a root login or a signing key.
     nix.settings.trusted-users = [ "@wheel" ];
 
+    # Nothing else cleans the store on a device that rebuilds itself.
+    # Weekly (caught up after the phone was off or asleep), keeping two
+    # weeks of generations to fall back to. The originals of packages
+    # rewritten by system.replaceDependencies stay, through the GC root
+    # lib/mkMobileDevice.nix adds.
+    nix.gc = {
+      automatic = lib.mkDefault true;
+      dates = lib.mkDefault "weekly";
+      options = lib.mkDefault "--delete-older-than 14d";
+    };
+
     # Find the phone on the local network by name (<hostName>.local), for
     # SSH and deploys: phones move between networks and DHCP leases.
     services.avahi = {

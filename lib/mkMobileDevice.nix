@@ -159,6 +159,36 @@ let
       nixmo.nixosModules.default
       cfg.nixosModule
       configuration
+
+      # With system.replaceDependencies, the running system holds rewritten
+      # copies of the affected packages, which don't refer to the originals
+      # they were made from. A rebuild on the device makes the copies again
+      # and needs those originals, and the ones NixMo or the device overlays
+      # (phosh, phoc, ...) are in no binary cache, so a garbage collection
+      # that dropped them would leave the next rebuild compiling them.
+      # Keep the un-rewritten system as a GC root, written at activation.
+      #
+      # Not system.extraDependencies: replaceDependencies rewrites the whole
+      # closure, that included, so it would keep rewritten copies again.
+      # The path's string context is dropped for the same reason; a system
+      # deployed from another machine therefore doesn't carry the originals
+      # with it, and the root stays dangling until they're there.
+      ({ config, lib, extendModules, ... }: {
+        system.activationScripts.nixmoUnreplacedSystemRoot =
+          let
+            root = "/nix/var/nix/gcroots/nixmo-unreplaced-system";
+            unreplaced = (extendModules {
+              modules = [{ system.replaceDependencies.replacements = lib.mkForce [ ]; }];
+            }).config.system.build.toplevel;
+            path = builtins.unsafeDiscardStringContext unreplaced.outPath;
+          in
+          if config.system.replaceDependencies.replacements == [ ] then
+            "rm -f ${root}"
+          else ''
+            mkdir -p ${dirOf root}
+            ln -sfn ${path} ${root}
+          '';
+      })
     ]
     ++ lib.optional (kernelPackagesCross != null) (
       { ... }: {
@@ -327,7 +357,7 @@ in
       # come from the binary cache, but anything overlaid by NixMo or the
       # device (phosh, phoc, ...) is in no cache and would be compiled on
       # the phone. So the un-rewritten system's closure ships in the store
-      # too (registered, not rooted: a garbage collection drops it again).
+      # too; activation then keeps it as a GC root (see deviceModules).
       baseToplevel =
         (nixosSystem.extendModules {
           modules = [{ system.replaceDependencies.replacements = lib.mkForce [ ]; }];
