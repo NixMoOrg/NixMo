@@ -204,8 +204,8 @@ in
     # Nothing else cleans the store on a device that rebuilds itself.
     # Weekly (caught up after the phone was off or asleep), keeping two
     # weeks of generations to fall back to. The originals of packages
-    # rewritten by system.replaceDependencies stay, through the GC root
-    # lib/mkMobileDevice.nix adds.
+    # rewritten by system.replaceDependencies stay: lib/mkMobileDevice.nix
+    # makes them a dependency of every system.
     nix.gc = {
       automatic = lib.mkDefault true;
       dates = lib.mkDefault "weekly";

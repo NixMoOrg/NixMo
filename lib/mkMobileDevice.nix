@@ -166,29 +166,25 @@ let
       # and needs those originals, and the ones NixMo or the device overlays
       # (phosh, phoc, ...) are in no binary cache, so a garbage collection
       # that dropped them would leave the next rebuild compiling them.
-      # Keep the un-rewritten system as a GC root, written at activation.
       #
-      # Not system.extraDependencies: replaceDependencies rewrites the whole
-      # closure, that included, so it would keep rewritten copies again.
-      # The path's string context is dropped for the same reason; a system
-      # deployed from another machine therefore doesn't carry the originals
-      # with it, and the root stays dangling until they're there.
-      ({ config, lib, extendModules, ... }: {
-        system.activationScripts.nixmoUnreplacedSystemRoot =
-          let
-            root = "/nix/var/nix/gcroots/nixmo-unreplaced-system";
-            unreplaced = (extendModules {
-              modules = [{ system.replaceDependencies.replacements = lib.mkForce [ ]; }];
-            }).config.system.build.toplevel;
-            path = builtins.unsafeDiscardStringContext unreplaced.outPath;
-          in
-          if config.system.replaceDependencies.replacements == [ ] then
-            "rm -f ${root}"
-          else ''
-            mkdir -p ${dirOf root}
-            ln -sfn ${path} ${root}
-          '';
-      })
+      # So the un-rewritten system is a dependency of the system, kept out
+      # of the rewrite by cutoffPackages (else it would be rewritten along
+      # with the rest of the closure, and keep rewritten copies again). As
+      # part of the closure it is kept by every generation and copied by
+      # nix-copy-closure / nixos-rebuild --target-host with the system.
+      ({ config, lib, extendModules, ... }:
+        let
+          unreplaced = (extendModules {
+            modules = [{ system.replaceDependencies.replacements = lib.mkForce [ ]; }];
+          }).config.system.build.toplevel;
+        in
+        lib.mkIf (config.system.replaceDependencies.replacements != [ ]) {
+          system.extraDependencies = [ unreplaced ];
+          # Setting the option drops its default (the initrd); restate it.
+          system.replaceDependencies.cutoffPackages =
+            lib.optionals config.boot.initrd.enable [ config.system.build.initialRamdisk ]
+            ++ [ unreplaced ];
+        })
     ]
     ++ lib.optional (kernelPackagesCross != null) (
       { ... }: {
@@ -357,7 +353,7 @@ in
       # come from the binary cache, but anything overlaid by NixMo or the
       # device (phosh, phoc, ...) is in no cache and would be compiled on
       # the phone. So the un-rewritten system's closure ships in the store
-      # too; activation then keeps it as a GC root (see deviceModules).
+      # too, and every system keeps it as a dependency (see deviceModules).
       baseToplevel =
         (nixosSystem.extendModules {
           modules = [{ system.replaceDependencies.replacements = lib.mkForce [ ]; }];
