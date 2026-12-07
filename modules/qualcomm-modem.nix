@@ -73,6 +73,34 @@ in
   config = lib.mkIf cfg.enable {
     networking.modemmanager.enable = lib.mkDefault true;
 
+    # Two fixes from ModemManager main, not yet in a release:
+    #
+    # - 1.24.2 calls a freed transaction's completion function when a
+    #   netlink reply arrives (src/mm-netlink.c), which it uses to set up
+    #   and tear down the QMAP links of SoC modems. It crashed in
+    #   netlink_messages_cb on connects and disconnects, every couple of
+    #   hours on a Nothing Phone (1).
+    # - Stopping it with more than one multiplexed bearer connected (data
+    #   and the IMS PDN, with VoLTE) failed an assertion in
+    #   mm_iface_modem_count_bearers.
+    #
+    # Only the daemon is replaced: everything else keeps linking nixpkgs'
+    # libmm-glib, which neither fix touches.
+    networking.modemmanager.package = lib.mkDefault (pkgs.modemmanager.overrideAttrs (old: {
+      patches = (old.patches or [ ]) ++ [
+        (pkgs.fetchpatch {
+          name = "netlink-fix-use-after-free-calling-completion_fn.patch";
+          url = "https://gitlab.freedesktop.org/mobile-broadband/ModemManager/-/commit/9317cbc4702c7d6283e42a498cd9812e19eeccf3.patch";
+          hash = "sha256-xAFZX9LjkKpqDnIxssMkUSKzA02rlufwzNIgHrkt2Aw=";
+        })
+        (pkgs.fetchpatch {
+          name = "base-manager-fix-cleanup-of-multiplexed-bearers.patch";
+          url = "https://gitlab.freedesktop.org/mobile-broadband/ModemManager/-/commit/0edcb916ad2b7267caf73bbd9a31e46da0727a00.patch";
+          hash = "sha256-77CkwOWXsiB+1VVID6c0/CSel9IA9UDHarJzhfMygJI=";
+        })
+      ];
+    }));
+
     # The modem asks the application processor for its IMS connection over
     # QMI service 770 on QRTR; 81voltd answers through ModemManager.
     # Upstream's unit orders itself after a non-existent
