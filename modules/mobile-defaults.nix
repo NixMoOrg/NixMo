@@ -212,6 +212,15 @@ in
       options = lib.mkDefault "--delete-older-than 14d";
     };
 
+    # Flutter's Linux engine doesn't use fontconfig: it only scans
+    # /usr/share/fonts, which NixOS doesn't have, so Flutter apps showed
+    # no text at all (only icons, from fonts they bundle). Point it at a
+    # directory with all the system's fonts.
+    fonts.fontDir.enable = lib.mkDefault true;
+    systemd.tmpfiles.rules = lib.mkIf config.fonts.fontDir.enable [
+      "L+ /usr/share/fonts - - - - /run/current-system/sw/share/X11/fonts"
+    ];
+
     # Find the phone on the local network by name (<hostName>.local), for
     # SSH and deploys: phones move between networks and DHCP leases.
     services.avahi = {

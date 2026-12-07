@@ -77,4 +77,20 @@ final: prev: {
 
   # IMS Data service for VoLTE on Qualcomm SoC modems (QRTR); not in nixpkgs.
   "81voltd" = final.callPackage ../pkgs/81voltd { };
+
+  # Isar's native core, which nixpkgs' Flutter apps only get prebuilt for
+  # x86_64. See pkgs/libisar.
+  libisar = final.callPackage ../pkgs/libisar { };
+
+  # Finamp (Jellyfin music player) on aarch64. nixpkgs' Flutter can't
+  # cross-compile Linux apps, so it's built natively for the device, from
+  # the same nixpkgs: the GPU driver gets loaded into the app, and needs a
+  # glibc no older than the system's.
+  finamp =
+    let
+      native = import final.path { localSystem = final.stdenv.hostPlatform.system; };
+    in
+    native.callPackage ../pkgs/finamp {
+      libisar = native.callPackage ../pkgs/libisar { };
+    };
 }
