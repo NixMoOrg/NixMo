@@ -63,10 +63,31 @@ in
         (charger PD) down with it until the ADSP was restarted.
       '';
     };
+
+    volte.enable = lib.mkEnableOption ''
+      81voltd, the IMS Data service the modem uses to have its IMS (VoLTE)
+      PDN brought up through ModemManager. Whether calls then go over VoLTE
+      also depends on the modem's carrier configuration (MBN)'';
   };
 
   config = lib.mkIf cfg.enable {
     networking.modemmanager.enable = lib.mkDefault true;
+
+    # The modem asks the application processor for its IMS connection over
+    # QMI service 770 on QRTR; 81voltd answers through ModemManager.
+    # Upstream's unit orders itself after a non-existent
+    # ModemManager.target and doesn't restart, so it's defined here.
+    systemd.services."81voltd" = lib.mkIf cfg.volte.enable {
+      description = "IMS Data service on QMI/QRTR (VoLTE)";
+      wants = [ "ModemManager.service" ];
+      after = [ "ModemManager.service" "qrtr-ns.service" ];
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = {
+        ExecStart = lib.getExe pkgs."81voltd";
+        Restart = "on-failure";
+        RestartSec = 5;
+      };
+    };
 
     # By default ModemManager removes every modem when the system suspends
     # and probes again on resume. The SoC modem over QRTR is not found

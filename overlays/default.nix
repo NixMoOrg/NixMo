@@ -74,4 +74,7 @@ final: prev: {
   pd-mapper = final.callPackage ../pkgs/pd-mapper { };
   rmtfs = final.callPackage ../pkgs/rmtfs { };
   tqftpserv = final.callPackage ../pkgs/tqftpserv { };
+
+  # IMS Data service for VoLTE on Qualcomm SoC modems (QRTR); not in nixpkgs.
+  "81voltd" = final.callPackage ../pkgs/81voltd { };
 }
