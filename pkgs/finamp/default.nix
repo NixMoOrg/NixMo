@@ -36,6 +36,12 @@ assert lib.assertMsg (isarRef == libisar.rev) ''
   gtk_window_set_default_size(window, 1280, 720);'
       '';
 
+      # Phosh's app grid only lists apps marked as working on phones.
+      postFixup = (args.postFixup or "") + ''
+        echo 'X-Purism-FormFactor=Workstation;Mobile;' \
+          >> $out/share/applications/com.unicornsonlsd.finamp.desktop
+      '';
+
       customSourceBuilders = (args.customSourceBuilders or { }) // {
         isar_flutter_libs = { version, src, ... }: stdenv.mkDerivation {
           pname = "isar_flutter_libs";
