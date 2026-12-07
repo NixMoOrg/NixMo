@@ -117,6 +117,15 @@ in
       };
     };
 
+    # ModemManager's unit has Requires=polkit.service, so whenever a
+    # `nixos-rebuild switch` restarts polkit (most do), systemd stops
+    # ModemManager too, and only polkit gets started again: no calls,
+    # texts or mobile data until something else starts ModemManager (seen
+    # for two hours on a Nothing Phone (1)). Have polkit bring it back.
+    systemd.services.polkit.upholds = lib.mkIf config.networking.modemmanager.enable [
+      "ModemManager.service"
+    ];
+
     # By default ModemManager removes every modem when the system suspends
     # and probes again on resume. The SoC modem over QRTR is not found
     # again ("qcom-soc: not supported by any plugin"), so after the first
